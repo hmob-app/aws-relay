@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -216,6 +216,11 @@ test("command_line", () => {
     assert.equal(lib(["waf-parts", ARN]).out, "relay-acl\n0123abcd-0123-4567-89ab-0123456789ab\n");
     assert.equal(lib(["cloudwatch-role"], "{}").out, "");
     assert.equal(lib(["bogus"]).code, 2);
+    // Run through a symlinked checkout, the commands still run.
+    symlinkSync(HERE, join(dir, "linked"));
+    const linked = spawnSync(process.execPath, [join(dir, "linked", "deploy-lib.mjs"), "waf-parts", ARN], { encoding: "utf8" });
+    assert.equal(linked.stdout, "relay-acl\n0123abcd-0123-4567-89ab-0123456789ab\n");
+    assert.equal(spawnSync(process.execPath, [join(dir, "linked", "deploy-lib.mjs"), "flags", "--rate", "0"]).status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

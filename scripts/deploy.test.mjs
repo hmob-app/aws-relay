@@ -291,9 +291,11 @@ function fixture() {
   // Runs the script in the background; `onDeploy(child)` is called once the
   // stand-in sst deploy number `deployNumber` has started, then each
   // `[marker, fn]` of `more` once that state file exists, in turn.
-  const runAsync = (args, extra, deployNumber, onDeploy, more = []) =>
+  // With `{ group: true }` the script leads its own process group, so a test can
+  // signal the whole group as a terminal's Ctrl-C does (`process.kill(-child.pid)`).
+  const runAsync = (args, extra, deployNumber, onDeploy, more = [], { group = false } = {}) =>
     new Promise((resolve) => {
-      const child = spawn("bash", [script, ...args], { cwd: dir, env: envOf(extra) });
+      const child = spawn("bash", [script, ...args], { cwd: dir, env: envOf(extra), detached: group });
       let out = "";
       child.stdout.on("data", (d) => (out += d));
       child.stderr.on("data", (d) => (out += d));
@@ -1132,6 +1134,26 @@ test("second_signal_during_restore_is_ignored", async () => {
   }
 });
 
+test("ctrl_c_to_the_process_group_during_restore_does_not_stop_it", async () => {
+  const f = fixture();
+  try {
+    assert.equal(f.run([]).code, 0);
+    const before = f.store();
+    // As a terminal's second Ctrl-C: SIGINT to every process of the group, the
+    // restore's `sst secret load` (load 3) included.
+    const r = await f.runAsync(["--rotate"], { FAKE_DEPLOY_SLEEP: "1000", FAKE_LOAD_SLEEP_AT: "3" }, 2,
+      (child) => child.kill("SIGTERM"), [["loading-3", (child) => process.kill(-child.pid, "SIGINT")]], { group: true });
+    assert.equal(r.code, 143, `${r.signal}\n${r.out}`);
+    assert.match(r.out, /put back as they were/);
+    assert.deepEqual(f.store(), before);
+    const kept = keptCredential(r);
+    assert.ok(kept, r.out);
+    f.assertClean(r, kept.token);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("failed_rotate_before_deploy_removes_token_file_it_created", withFixture((f) => {
   const path = tokenFile(f);
   assert.equal(f.run(["--skip-hmob", "--token-file", path]).code, 0);
@@ -1179,6 +1201,15 @@ test("outputs_failure_after_rotate_names_hmob_and_sweep", withFixture((f) => {
   assert.match(r.out, /scripts\/sweep\.mjs/);
   assert.doesNotMatch(r.out, /deploy again with --token-file/i);
   f.assertClean(r, kept.token);
+  // With a token file and hmob: the hint hands hmob the credential from the file, never on argv.
+  const path = tokenFile(f);
+  assert.equal(f.run(["--stage", "tf", "--skip-hmob", "--token-file", path]).code, 0);
+  const tr = f.run(["--stage", "tf", "--rotate", "--token-file", path], { FAKE_BAD_OUTPUTS: "1" });
+  assert.equal(tr.code, 1, tr.out);
+  assert.equal(digestOf(readFileSync(path, "utf8")), f.store("tf").TokenDigest);
+  assert.ok(tr.out.includes(`HMOB_RELAY_TOKEN="$(cat ${path})" hmob relay configure --url`), tr.out);
+  assert.match(tr.out, /scripts\/sweep\.mjs/);
+  f.assertClean(tr, readFileSync(path, "utf8"));
 }));
 
 test("warm_switch_waits_for_new_invoke_permissions", withFixture((f) => {

@@ -50,7 +50,7 @@ umask 077
 # Byte-wise character classes in the argument checks below.
 LC_ALL=C
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 LIB=(node "$HERE/scripts/deploy-lib.mjs")
 REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-}}"
 STAGE="prod"
@@ -160,6 +160,7 @@ finish() {
   local rc=$? store_ok=true state=""
   # A second Ctrl-C must not cut the restore short.
   trap '' INT TERM HUP
+  SHIELD=true
   trap - EXIT
   if [ "$STORE_DIRTY" = true ]; then
     echo "The run stopped after the stage's secrets were changed; putting them back." >&2
@@ -205,6 +206,10 @@ say_live_credential() {
     echo "  HMOB_RELAY_TOKEN=\"\$(cat $PENDING)\" hmob relay configure --url ${URL:-<relay url>}" >&2
   elif [ "$TOKEN_FILE_REPLACED" = true ]; then
     echo "The new relay credential is live and kept in $TOKEN_FILE (mode 600)." >&2
+    if [ "$SKIP_HMOB" = false ]; then
+      echo "Store it in hmob:" >&2
+      echo "  HMOB_RELAY_TOKEN=\"\$(cat $TOKEN_FILE)\" hmob relay configure --url ${URL:-<relay url>}" >&2
+    fi
   fi
   if [ "$ROTATE" = true ] && [ "$TOKEN_STATE" = yes ] && [ "$SWEEP_TRIED" = false ]; then
     echo "Then close the connections made with the old credential:" >&2
@@ -307,6 +312,26 @@ same_secrets() {
   done
 }
 
+# Runs `sst` on the secret store. While finish() restores the store, the script
+# ignores INT, TERM and HUP, but node resets them: a second Ctrl-C reaches the whole
+# process group and would stop `sst secret load` halfway. So the restore runs the
+# command in its own session, out of the terminal's reach.
+SHIELD=false
+sst_store() {
+  if [ "$SHIELD" = false ]; then "${SST[@]}" "$@"; return; fi
+  local pid
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "${SST[@]}" "$@" </dev/null &
+    pid=$!
+  else
+    set -m
+    "${SST[@]}" "$@" </dev/null &
+    pid=$!
+    set +m
+  fi
+  wait "$pid"
+}
+
 # Loads the secrets in directory $1 into the stage's secret store, from a mode-600 file.
 load_secrets() {
   local name
@@ -316,7 +341,7 @@ load_secrets() {
       { printf '%s=' "$name"; cat "$1/$name"; printf '\n'; } >>"$WORK/load.env"
     fi
   done
-  if ! "${SST[@]}" secret load "$WORK/load.env" --stage "$STAGE" >"$WORK/load.out" 2>&1; then
+  if ! sst_store secret load "$WORK/load.env" --stage "$STAGE" >"$WORK/load.out" 2>&1; then
     rm -f "$WORK/load.env"
     grep -vE '^[A-Za-z][A-Za-z0-9_]*=' "$WORK/load.out" >&2 || true
     return 1
@@ -332,7 +357,7 @@ restore_secrets() {
   if [ -n "$(ls -A "$1" 2>/dev/null)" ]; then load_secrets "$1" || ok=false; fi
   for name in "${SECRET_NAMES[@]}"; do
     if [ -f "$2/$name" ] && [ ! -f "$1/$name" ]; then
-      "${SST[@]}" secret remove "$name" --stage "$STAGE" >/dev/null 2>&1 || ok=false
+      sst_store secret remove "$name" --stage "$STAGE" >/dev/null 2>&1 || ok=false
     fi
   done
   if [ "$ok" = true ]; then

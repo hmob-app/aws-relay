@@ -29,7 +29,7 @@
 //   role-tagged                        yes/no, tagged hmob:relay    (stdin: iam get-role)
 //   role-arn                           the role's ARN               (stdin: iam get-role / create-role)
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -338,7 +338,17 @@ function main([command, ...args]) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Node resolves the main module through symlinks, so compare real paths: run from
+// a symlinked checkout, argv[1] is the link's path.
+const isMain = () => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+};
+
+if (isMain()) {
   try {
     const out = main(process.argv.slice(2));
     if (out !== undefined && out !== "") process.stdout.write(`${out}\n`);

@@ -270,7 +270,7 @@ Each is a property of API Gateway, and the hmob host and app already handle each
   certificate CloudFront applies its own TLSv1 policy; TLS 1.2 as a minimum needs
   `--domain`.
 - **No message length in the access log.** WebSocket access logs have no response
-  length variable; the format logs the authorizer and integration status instead.
+  length variable; the format logs the authorizer status instead.
 
 ## Limits
 
