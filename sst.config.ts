@@ -12,6 +12,8 @@
 //   HMOB_WAF_ARN           an existing CLOUDFRONT-scope web ACL to attach
 //   HMOB_BUDGET_EMAIL      creates a monthly AWS Budgets cost alert to this address
 //   HMOB_ALERT_EMAIL       subscribes this address to the denied-connects alarm's SNS topic
+//   HMOB_SLACK             WORKSPACE/CHANNEL: posts that alarm to a Slack channel through Amazon Q
+//                          Developer in chat applications (the account must have authorized the workspace)
 // and from SST secrets (`sst secret load`, never argv):
 //   TokenDigest   hex SHA-256 of "Bearer " + credential (the credential itself never reaches AWS)
 //   OriginValue   the x-hmob-origin value CloudFront sends
@@ -58,6 +60,10 @@ export default $config({
     const wafArn = process.env.HMOB_WAF_ARN || undefined;
     const budgetEmail = process.env.HMOB_BUDGET_EMAIL || undefined;
     const alertEmail = process.env.HMOB_ALERT_EMAIL || undefined;
+    const slack = process.env.HMOB_SLACK || undefined;
+    if (slack && !/^[A-Z0-9]{2,32}\/[A-Za-z0-9]{2,32}$/.test(slack)) {
+      throw new Error("HMOB_SLACK must be WORKSPACE/CHANNEL, the Slack workspace ID and channel ID");
+    }
     // Letters, digits and hyphens only: the stage name is embedded in the access-log JSON format.
     if (!/^[A-Za-z0-9-]+$/.test($app.stage)) throw new Error("the stage name must be letters, digits and hyphens");
     const rate = intEnv("HMOB_RATE", defaults.rate, 1);
@@ -410,6 +416,52 @@ export default $config({
         ],
       }),
     });
+
+    if (slack) {
+      const [slackTeamId, slackChannelId] = slack.split("/");
+      // The service reads CloudWatch to draw the alarm's graph; nothing else. The same policy
+      // is the channel guardrail: without one the service applies AdministratorAccess to what
+      // channel members may run through the bot.
+      const chatRead = new aws.iam.Policy("AlertsChatRead", {
+        policy: JSON.stringify({
+          Version: "2012-10-17",
+          Statement: [
+            {
+              Effect: "Allow",
+              Action: ["cloudwatch:Describe*", "cloudwatch:Get*", "cloudwatch:List*"],
+              Resource: "*",
+            },
+          ],
+        }),
+      });
+      const chatRole = new aws.iam.Role("AlertsChatRole", {
+        assumeRolePolicy: $jsonStringify({
+          Version: "2012-10-17",
+          Statement: [
+            {
+              Effect: "Allow",
+              Principal: { Service: "chatbot.amazonaws.com" },
+              Action: "sts:AssumeRole",
+              Condition: { StringEquals: { "aws:SourceAccount": account } },
+            },
+          ],
+        }),
+      });
+      new aws.iam.RolePolicyAttachment("AlertsChatReadAttach", { role: chatRole.name, policyArn: chatRead.arn });
+      new aws.chatbot.SlackChannelConfiguration("AlertsSlack", {
+        // The service's API is in a few regions only; the configuration itself is global.
+        region: "us-east-2",
+        configurationName: `hmob-relay-${$app.stage}`,
+        slackTeamId,
+        slackChannelId,
+        iamRoleArn: chatRole.arn,
+        guardrailPolicyArns: [chatRead.arn],
+        snsTopicArns: [alerts.arn],
+        userAuthorizationRequired: false,
+        // NONE: the service would log to a group outside this stack, without retention.
+        loggingLevel: "NONE",
+      });
+    }
 
     if (budgetEmail) {
       new aws.budgets.Budget("Budget", {

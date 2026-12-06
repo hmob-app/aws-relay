@@ -34,6 +34,12 @@
 #   --warm N              relay provisioned concurrency (0 = off; billed per hour)
 #   --alert-email ADDR    subscribe ADDR to the alarm on repeated denied connects
 #   --no-alert-email      remove that subscription
+#   --slack TEAM/CHANNEL  also post that alarm to a Slack channel (workspace ID /
+#                         channel ID) through Amazon Q Developer in chat applications.
+#                         Once per account and workspace, in a browser: authorize the
+#                         workspace in its console (region us-east-2), and invite
+#                         @Amazon Q to the channel
+#   --no-slack            stop posting there
 #   --budget-email ADDR   monthly AWS Budgets cost alert to ADDR (account-wide)
 #   --no-budget-email     remove that budget
 #
@@ -77,9 +83,9 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --region) need_value "$@"; REGION="$2"; shift 2 ;;
     --stage) need_value "$@"; STAGE="$2"; shift 2 ;;
-    --domain|--waf-arn|--rate|--burst|--concurrency|--warm|--budget-email|--alert-email)
+    --domain|--waf-arn|--rate|--burst|--concurrency|--warm|--budget-email|--alert-email|--slack)
       need_value "$@"; SETTING_FLAGS+=("$1" "$2"); DEPLOY_OPTIONS=true; shift 2 ;;
-    --no-domain|--no-waf|--no-alert-email|--no-budget-email)
+    --no-domain|--no-waf|--no-alert-email|--no-slack|--no-budget-email)
       SETTING_FLAGS+=("$1"); DEPLOY_OPTIONS=true; shift ;;
     --token-file) need_value "$@"; TOKEN_FILE="$2"; TOKEN_FILE_SET=true; DEPLOY_OPTIONS=true; shift 2 ;;
     --rotate) ROTATE=true; DEPLOY_OPTIONS=true; shift ;;
@@ -266,7 +272,7 @@ echo "→ AWS account $ACCOUNT, region $REGION, stage $STAGE (caller $CALLER)"
 export AWS_REGION="$REGION"
 # The credential never reaches sst.config.ts; the settings are exported below, every one.
 unset HMOB_DOMAIN HMOB_RATE HMOB_BURST HMOB_CONCURRENCY HMOB_AUTH_CONCURRENCY HMOB_WARM \
-  HMOB_WAF_ARN HMOB_BUDGET_EMAIL HMOB_ALERT_EMAIL HMOB_RELAY_TOKEN
+  HMOB_WAF_ARN HMOB_BUDGET_EMAIL HMOB_ALERT_EMAIL HMOB_SLACK HMOB_RELAY_TOKEN
 
 if [ ! -d node_modules/sst ]; then
   echo "→ installing dependencies"
@@ -474,7 +480,7 @@ done
 
 # The settings: the stage's stored ones (or the defaults), changed by this run's options.
 "${LIB[@]}" settings "$WORK/prev/Settings" "$WORK/next/Settings" ${SETTING_FLAGS[@]+"${SETTING_FLAGS[@]}"} >"$WORK/settings" || exit $?
-DOMAIN="" WAF_ARN="" RATE="" BURST="" CONCURRENCY="" AUTH_CONCURRENCY="" WARM="" ALERT_EMAIL="" BUDGET_EMAIL=""
+DOMAIN="" WAF_ARN="" RATE="" BURST="" CONCURRENCY="" AUTH_CONCURRENCY="" WARM="" ALERT_EMAIL="" SLACK="" BUDGET_EMAIL=""
 while IFS='=' read -r key value; do
   case "$key" in
     domain) DOMAIN="$value" ;;
@@ -485,6 +491,7 @@ while IFS='=' read -r key value; do
     authConcurrency) AUTH_CONCURRENCY="$value" ;;
     warm) WARM="$value" ;;
     alertEmail) ALERT_EMAIL="$value" ;;
+    slack) SLACK="$value" ;;
     budgetEmail) BUDGET_EMAIL="$value" ;;
   esac
 done <"$WORK/settings"
@@ -569,6 +576,17 @@ if [ -n "$DOMAIN" ]; then
   [ "$(printf '%s' "$ZONES" | "${LIB[@]}" public-zone "$PARENT")" = yes ] ||
     die "--domain $DOMAIN needs a public Route 53 hosted zone $PARENT in this account."
 fi
+if [ -n "$SLACK" ]; then
+  # The service's API is in a few regions only; the console and its configurations use us-east-2.
+  WORKSPACES="$(aws chatbot describe-slack-workspaces --region us-east-2 --output json)" ||
+    die "could not read the Slack workspaces of Amazon Q Developer in chat applications"
+  [ "$(printf '%s' "$WORKSPACES" | "${LIB[@]}" slack-workspace "${SLACK%%/*}")" = yes ] || {
+    echo "--slack: this account has not authorized Slack workspace ${SLACK%%/*}. Once, in a browser:" >&2
+    echo "open https://us-east-2.console.aws.amazon.com/chatbot/home, choose Configure new client," >&2
+    echo "Slack, and allow the workspace; then invite @Amazon Q to the channel, and deploy again." >&2
+    exit 1
+  }
+fi
 UNRESERVED="$(aws lambda get-account-settings --output json | "${LIB[@]}" unreserved)"
 [[ "$UNRESERVED" =~ ^[0-9]+$ ]] || die "could not read the account's Lambda concurrency"
 # A re-deploy replaces the stage's own reservations, which the account figure already subtracts.
@@ -632,7 +650,7 @@ fi
 # Every setting, explicitly: sst.config.ts falls back to defaults.json only when run without this script.
 export HMOB_DOMAIN="$DOMAIN" HMOB_WAF_ARN="$WAF_ARN" HMOB_RATE="$RATE" HMOB_BURST="$BURST" \
   HMOB_CONCURRENCY="$CONCURRENCY" HMOB_AUTH_CONCURRENCY="$AUTH_CONCURRENCY" HMOB_WARM="$WARM" \
-  HMOB_ALERT_EMAIL="$ALERT_EMAIL" HMOB_BUDGET_EMAIL="$BUDGET_EMAIL"
+  HMOB_ALERT_EMAIL="$ALERT_EMAIL" HMOB_SLACK="$SLACK" HMOB_BUDGET_EMAIL="$BUDGET_EMAIL"
 # This run only: the stage keeps asking for its reservation.
 if [ "$NO_RESERVATION" = true ]; then export HMOB_CONCURRENCY=0 HMOB_AUTH_CONCURRENCY=0; fi
 

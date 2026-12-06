@@ -22,6 +22,7 @@
 //   waf-protected                      yes/no                       (stdin: wafv2 get-web-acl)
 //   waf-parts ARN                      the web ACL's name and id
 //   public-zone NAME                   yes/no                       (stdin: route53 list-hosted-zones-by-name)
+//   slack-workspace TEAM               yes/no, authorized           (stdin: chatbot describe-slack-workspaces)
 //   unreserved                         unreserved concurrency       (stdin: lambda get-account-settings)
 //   own-functions APP STAGE            the stage's two function names (stdin: lambda list-functions)
 //   reserved                           reserved concurrency or 0    (stdin: lambda get-function-concurrency)
@@ -47,18 +48,21 @@ export function loadDefaults(path = join(ROOT, "defaults.json")) {
 // --- Settings: what a stage was deployed with, kept in its SST secret `Settings`.
 
 /** In this order in the stored JSON, so equal settings are equal bytes. */
-export const KEYS = ["domain", "wafArn", "rate", "burst", "concurrency", "authConcurrency", "warm", "alertEmail", "budgetEmail"];
+export const KEYS = ["domain", "wafArn", "rate", "burst", "concurrency", "authConcurrency", "warm", "alertEmail", "slack", "budgetEmail"];
 const INT_KEYS = ["rate", "burst", "concurrency", "authConcurrency", "warm"];
 const INT_MIN = { rate: 1, burst: 1, concurrency: 0, authConcurrency: 0, warm: 0 };
 const INT = /^(0|[1-9][0-9]{0,5})$/;
 const HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.){2,}[a-z]{2,63}$/;
 export const WAF_ARN = /^arn:aws(-[a-z]+)*:wafv2:us-east-1:[0-9]{12}:global\/webacl\/([A-Za-z0-9_-]{1,128})\/([0-9a-f-]{36})$/;
 const EMAIL = /^[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,63}$/;
+// Slack workspace ID / channel ID, as the Slack channel configuration API takes them.
+export const SLACK = /^[A-Z0-9]{2,32}\/[A-Za-z0-9]{2,32}$/;
 
 const WHAT = {
   domain: "a lower-case host name with a parent zone, such as relay.example.com",
   wafArn: "the ARN of a CLOUDFRONT-scope web ACL (arn:aws:wafv2:us-east-1:<account>:global/webacl/<name>/<id>)",
   alertEmail: "an email address",
+  slack: "a Slack workspace ID and channel ID, WORKSPACE/CHANNEL (such as T0123ABCD/C0456EFGH)",
   budgetEmail: "an email address",
 };
 
@@ -69,6 +73,7 @@ export function validSetting(key, value) {
   if (key === "domain") return value.length <= 253 && HOST.test(value);
   if (key === "wafArn") return WAF_ARN.test(value);
   if (key === "alertEmail" || key === "budgetEmail") return EMAIL.test(value);
+  if (key === "slack") return SLACK.test(value);
   return false;
 }
 
@@ -84,6 +89,8 @@ const FLAGS = {
   "--warm": ["warm", true],
   "--alert-email": ["alertEmail", true],
   "--no-alert-email": ["alertEmail", false],
+  "--slack": ["slack", true],
+  "--no-slack": ["slack", false],
   "--budget-email": ["budgetEmail", true],
   "--no-budget-email": ["budgetEmail", false],
 };
@@ -168,6 +175,7 @@ export function describe(settings) {
     `  concurrency     relay ${settings.concurrency}, authorizer ${settings.authConcurrency} reserved (0 = none)`,
     `  warm            ${settings.warm} provisioned relay instance(s)`,
     `  alert email     ${none(settings.alertEmail)}`,
+    `  alert Slack     ${none(settings.slack)}`,
     `  budget email    ${none(settings.budgetEmail)}`,
   ].join("\n");
 }
@@ -257,6 +265,8 @@ export const aws = {
         !p.ExcludeRateBasedDetails,
     ),
   publicZone: (j, name) => (j.HostedZones ?? []).some((z) => z.Name === `${name}.` && !z.Config?.PrivateZone),
+  // chatbot describe-slack-workspaces: the account has authorized this Slack workspace.
+  slackWorkspace: (j, team) => (j.SlackWorkspaces ?? []).some((w) => w.SlackTeamId === team && w.State !== "DISABLED"),
   unreserved: (j) => j.AccountLimit?.UnreservedConcurrentExecutions,
   // Matched exactly on the log group: a name prefix would mix up stages `dev` and `dev-2`.
   ownFunctions: (j, app, stage) => {
@@ -321,6 +331,8 @@ function main([command, ...args]) {
     }
     case "public-zone":
       return yesNo(aws.publicZone(stdinJson(), args[0]));
+    case "slack-workspace":
+      return yesNo(aws.slackWorkspace(stdinJson(), args[0]));
     case "unreserved":
       return String(aws.unreserved(stdinJson()) ?? "");
     case "own-functions":

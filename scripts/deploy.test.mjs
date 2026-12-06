@@ -187,6 +187,9 @@ switch (args[0] + " " + args[1]) {
   case "route53 list-hosted-zones-by-name":
     out({ HostedZones: JSON.parse(process.env.FAKE_ZONES || '[{"Id":"/hostedzone/Z1","Name":"example.com.","Config":{"PrivateZone":false}}]') });
     break;
+  case "chatbot describe-slack-workspaces":
+    out({ SlackWorkspaces: JSON.parse(process.env.FAKE_SLACK_WORKSPACES || '[{"SlackTeamId":"T0123ABCD","SlackTeamName":"Example","State":"ENABLED"}]') });
+    break;
   case "cloudfront wait":
     break;
   case "dynamodb scan": {
@@ -673,6 +676,37 @@ test("alert_and_budget_email_map_to_env", withFixture((f) => {
   assert.match(f.run(["--help"]).out, /--alert-email ADDR/);
 }));
 
+test("slack_maps_to_env_once_the_workspace_is_authorized", withFixture((f) => {
+  // A workspace the account has not authorized: refused before anything is deployed or stored.
+  let r = f.run(["--slack", "T0456OTHER/C0456EFGH"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /has not authorized Slack workspace T0456OTHER/);
+  assert.match(r.out, /invite @Amazon Q/);
+  assert.equal(f.deploys().length, 0);
+  assert.match(f.read("argv.log"), /aws chatbot describe-slack-workspaces --region us-east-2/);
+  r = f.run(["--slack", "T0123ABCD/C0456EFGH"]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(f.envs()[0].HMOB_SLACK, "T0123ABCD/C0456EFGH");
+  assert.equal(f.settings().slack, "T0123ABCD/C0456EFGH");
+  // Kept, and checked again, on a plain re-deploy; the caller's environment never counts.
+  r = f.run([], { HMOB_SLACK: "T0999OLD/C0999OLD" });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(f.envs()[1].HMOB_SLACK, "T0123ABCD/C0456EFGH");
+  assert.equal(f.lines("argv.log").filter((l) => l.startsWith("aws chatbot")).length, 3);
+  // A workspace authorization that was removed later stops the deploy.
+  r = f.run([], { FAKE_SLACK_WORKSPACES: "[]" });
+  assert.equal(r.code, 1, r.out);
+  assert.equal(f.deploys().length, 2);
+  r = f.run(["--no-slack"], { FAKE_SLACK_WORKSPACES: "[]" });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(f.envs()[2].HMOB_SLACK, "");
+  assert.equal(f.settings().slack, undefined);
+  for (const bad of ["C0456EFGH", "T0123ABCD/", "https://example.slack.com/archives/C0456EFGH"]) {
+    assert.equal(f.run(["--slack", bad]).code, 2, bad);
+  }
+  assert.match(f.run(["--help"]).out, /--slack TEAM\/CHANNEL/);
+}));
+
 test("stage_name_validated", withFixture((f) => {
   for (const stage of ["dev_1", "dev.1", "", "a/b", "dév"]) {
     const r = f.run(["--stage", stage]);
@@ -1044,7 +1078,7 @@ test("new_credential_with_skip_hmob_needs_token_file", withFixture((f) => {
 // --- Settings kept between deploys (the stage's SST secret `Settings`).
 
 const ALL_OPTIONS = ["--domain", "relay.example.com", "--waf-arn", WAF_ARN, "--rate", "80", "--burst", "100",
-  "--concurrency", "110", "--warm", "1", "--alert-email", "ops@example.com", "--budget-email", "billing@example.com"];
+  "--concurrency", "110", "--warm", "1", "--alert-email", "ops@example.com", "--slack", "T0123ABCD/C0456EFGH", "--budget-email", "billing@example.com"];
 
 test("redeploy_keeps_domain_and_options", withFixture((f) => {
   let r = f.run(ALL_OPTIONS, { FAKE_WAF_PROTECTIONS: WAF_OK });
@@ -1053,7 +1087,7 @@ test("redeploy_keeps_domain_and_options", withFixture((f) => {
   assert.deepEqual(first, {
     HMOB_DOMAIN: "relay.example.com", HMOB_WAF_ARN: WAF_ARN, HMOB_RATE: "80", HMOB_BURST: "100",
     HMOB_CONCURRENCY: "110", HMOB_AUTH_CONCURRENCY: String(DEFAULTS.authConcurrency), HMOB_WARM: "1",
-    HMOB_ALERT_EMAIL: "ops@example.com", HMOB_BUDGET_EMAIL: "billing@example.com",
+    HMOB_ALERT_EMAIL: "ops@example.com", HMOB_SLACK: "T0123ABCD/C0456EFGH", HMOB_BUDGET_EMAIL: "billing@example.com",
   });
   // A plain re-deploy: the same settings, the same address, nothing loaded again.
   r = f.run([], { FAKE_WAF_PROTECTIONS: WAF_OK });
@@ -1088,10 +1122,10 @@ test("explicit_flag_overrides_one_setting", withFixture((f) => {
 test("no_domain_removes_it", withFixture((f) => {
   assert.equal(f.run(ALL_OPTIONS, { FAKE_WAF_PROTECTIONS: WAF_OK }).code, 0);
   assert.equal(f.read("hmob-url"), "wss://relay.example.com");
-  let r = f.run(["--no-domain", "--no-waf", "--no-alert-email", "--no-budget-email"]);
+  let r = f.run(["--no-domain", "--no-waf", "--no-alert-email", "--no-slack", "--no-budget-email"]);
   assert.equal(r.code, 0, r.out);
   const env = f.envs()[1];
-  for (const k of ["HMOB_DOMAIN", "HMOB_WAF_ARN", "HMOB_ALERT_EMAIL", "HMOB_BUDGET_EMAIL"]) assert.equal(env[k], "", k);
+  for (const k of ["HMOB_DOMAIN", "HMOB_WAF_ARN", "HMOB_ALERT_EMAIL", "HMOB_SLACK", "HMOB_BUDGET_EMAIL"]) assert.equal(env[k], "", k);
   assert.equal(env.HMOB_RATE, "80", "a removal flag changed another setting");
   assert.deepEqual(Object.keys(f.settings()).sort(), ["authConcurrency", "burst", "concurrency", "rate", "warm"]);
   // This host followed the relay from its former address to the CloudFront one.
