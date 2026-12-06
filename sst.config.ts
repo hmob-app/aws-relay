@@ -451,7 +451,8 @@ export default $config({
       new aws.chatbot.SlackChannelConfiguration("AlertsSlack", {
         // The service's API is in a few regions only; the configuration itself is global.
         region: "us-east-2",
-        configurationName: `hmob-relay-${$app.stage}`,
+        // Account-wide name (the configuration has no region): a stage name may recur in another region.
+        configurationName: `hmob-relay-${process.env.AWS_REGION ?? "ap-northeast-1"}-${$app.stage}`,
         slackTeamId,
         slackChannelId,
         iamRoleArn: chatRole.arn,

@@ -110,7 +110,7 @@ a command line: hmob receives it through the environment of
 | `--warm N` | Relay provisioned concurrency, default 0 (off), at most `--concurrency`. Avoids cold starts; billed per hour. Turning it on or off moves the routes to another Lambda target, so `deploy.sh` waits 60 s for the new invoke permissions before the smoke test (API Gateway answered 500 for about 25 s without the wait). Verified on a development stage, on and off again. |
 | `--alert-email ADDR` | Subscribe ADDR to the alarm on repeated denied connects (below). Verified by tests; the first live use sends AWS's confirmation email, which must be confirmed. |
 | `--no-alert-email` | Remove that subscription. |
-| `--slack TEAM/CHANNEL` | Also post that alarm, and its return to OK, to a Slack channel, through Amazon Q Developer in chat applications (formerly AWS Chatbot; no charge). TEAM is the Slack workspace ID, CHANNEL the channel ID (the last part of the channel's link). Once per AWS account and Slack workspace, in a browser: open the [console](https://us-east-2.console.aws.amazon.com/chatbot/home) (region us-east-2), choose **Configure new client**, **Slack**, and allow the workspace; then invite `@Amazon Q` to the channel. `deploy.sh` refuses a workspace the account has not authorized. The stack creates the channel configuration in us-east-2; its role and its channel guardrail allow only reading CloudWatch (for the alarm's graph), so nobody in the channel can run anything else through the bot. |
+| `--slack TEAM/CHANNEL` | Also post that alarm, and its return to OK, to a Slack channel, through Amazon Q Developer in chat applications (formerly AWS Chatbot; no charge). TEAM is the Slack workspace ID (listed in that console once the workspace is authorized), CHANNEL the channel ID (the last part of the channel's link). Once per AWS account and Slack workspace, in a browser: open the [console](https://us-east-2.console.aws.amazon.com/chatbot/home) (region us-east-2), choose **Configure new client**, **Slack**, and allow the workspace; then invite `@Amazon Q` to the channel. `deploy.sh` refuses a workspace the account has not authorized. The stack creates the channel configuration in us-east-2; its role and its channel guardrail allow only reading CloudWatch (for the alarm's graph), so nobody in the channel can run anything else through the bot. |
 | `--no-slack` | Stop posting there. |
 | `--budget-email ADDR` | Create a monthly AWS Budgets cost alert of $20 to ADDR: at 80 % of actual and 100 % of forecast cost. The budget covers the **whole account**, not only this relay, and is separate from the denied-connects alarm. |
 | `--no-budget-email` | Remove that budget. |
@@ -409,7 +409,7 @@ both binaries, the script tests); it never deploys to AWS.
 
 | File | Role |
 |---|---|
-| `sst.config.ts` | The stack: CloudFront, API Gateway WebSocket, both functions, table, alarm, optional domain, WAF and budget |
+| `sst.config.ts` | The stack: CloudFront, API Gateway WebSocket, both functions, table, alarm, optional domain, WAF, alert email, Slack channel and budget |
 | `relay/src/protocol.rs` | Message types, error codes and limits shared with the clients |
 | `relay/src/relay.rs` | The relay state machine: joins, presence, forwarding, takeover |
 | `relay/src/auth.rs` | Credential and origin checks of the authorizer |
