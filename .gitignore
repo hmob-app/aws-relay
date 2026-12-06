@@ -1,0 +1,12 @@
+node_modules/
+.sst/
+sst-env.d.ts
+relay/target/
+.superpowers/
+# Local secrets and machine-specific files
+.env
+.env.*
+*.local.*
+.local.json
+CLAUDE.local.md
+.claude/settings.local.json
