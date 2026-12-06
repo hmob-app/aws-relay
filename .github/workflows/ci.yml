@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+
+      # Installs the toolchain, components and target that rust-toolchain.toml pins.
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup show
+      - name: Format
+        working-directory: relay
+        run: cargo fmt --check
+      - name: Lint
+        working-directory: relay
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        working-directory: relay
+        run: cargo test
+      - name: Audit dependencies
+        working-directory: relay
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit
+
+      # cargo-lambda finds zig as `python3 -m ziglang`, so install both into a
+      # virtualenv and put it first on PATH (the system pip refuses installs).
+      - name: Install cargo-lambda
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lambda-venv"
+          "$RUNNER_TEMP/lambda-venv/bin/pip" install --disable-pip-version-check cargo-lambda==1.9.2
+          echo "$RUNNER_TEMP/lambda-venv/bin" >> "$GITHUB_PATH"
+      - name: Build the Lambda bootstraps
+        working-directory: relay
+        run: |
+          cargo lambda build --release --arm64
+          test -f target/lambda/relay/bootstrap
+          test -f target/lambda/authorizer/bootstrap
+
+      - name: Script tests
+        run: |
+          if compgen -G 'scripts/*.test.mjs' > /dev/null; then
+            node --test scripts/*.test.mjs
+          else
+            echo 'no scripts/*.test.mjs yet'
+          fi

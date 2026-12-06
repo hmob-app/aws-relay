@@ -1,0 +1,16 @@
+{
+  "name": "hmob-aws-relay",
+  "private": true,
+  "description": "hmob relay on AWS (API Gateway WebSocket, Lambda, DynamoDB, CloudFront): deploy to your own account with SST",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "cd relay && cargo test && cd .. && node --test \"scripts/*.test.mjs\""
+  },
+  "devDependencies": {
+    "sst": "4.17.2"
+  }
+}
