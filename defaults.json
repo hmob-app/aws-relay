@@ -1,0 +1,7 @@
+{
+  "rate": 100,
+  "burst": 100,
+  "concurrency": 120,
+  "authConcurrency": 2,
+  "warm": 0
+}

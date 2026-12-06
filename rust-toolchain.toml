@@ -1,0 +1,5 @@
+[toolchain]
+# The exact release CI and the deploy build use; raise it deliberately.
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+targets = ["aarch64-unknown-linux-gnu"]

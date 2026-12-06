@@ -171,8 +171,9 @@ host  ──wss──►  (any edge)          (one region)              │   in
   `$request.body.action` (no client sends `action`, so every message reaches
   `$default`). Stage default route throttling: rate 100/s, burst 100 (deploy
   parameters; the defaults are in `defaults.json`). Access
-  logs: request time, request id, connection id, route, status, error message,
-  length — never headers or bodies. Execution logging off, data trace off,
+  logs: request time, request id, connection id, event type, route, status,
+  authorizer status, error message and the stage name — never headers or
+  bodies. WebSocket access logs have no message length variable. Execution logging off, data trace off,
   log retention 14 days. Access logging needs the account-and-region-wide API
   Gateway CloudWatch role. It is **not** a stack resource: if none is set,
   `deploy.sh` creates a tagged role and sets it once, outside the stack;
