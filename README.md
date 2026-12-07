@@ -63,7 +63,8 @@ You need:
 - Rust through [rustup](https://rustup.rs), which installs the exact release
   `rust-toolchain.toml` pins (CI uses the same one, with cargo-lambda 1.9.2 and
   cargo-audit 0.23.0), [cargo-lambda](https://www.cargo-lambda.info) and zig (on `PATH`, or
-  the `ziglang` Python package that cargo-lambda can use): `sst deploy` builds both
+  the `ziglang` Python package that cargo-lambda can use; `uv tool install cargo-lambda`
+  and `pipx install cargo-lambda` bring it along): `sst deploy` builds both
   binaries with `cargo lambda build --release --arm64`;
 - temporary AWS credentials for the target account in your shell (IAM Identity
   Center or a role). Long-term access keys of an IAM user, and the root user, are

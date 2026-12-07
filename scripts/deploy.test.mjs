@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -842,6 +842,26 @@ test("missing_prerequisites_are_reported", withFixture((f) => {
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /cargo-lambda/);
   assert.equal(f.deploys().length, 0);
+}));
+
+test("zig_from_cargo_lambdas_own_environment_is_accepted", withFixture((f) => {
+  // No zig on PATH: refused.
+  rmSync(join(f.dir, "bin", "zig"));
+  let r = f.run([]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /zig/);
+  assert.equal(f.deploys().length, 0);
+  // cargo-lambda installed as a uv or pipx tool: a link to its environment, whose
+  // python has the ziglang package.
+  const tool = join(f.dir, "tool", "bin");
+  mkdirSync(tool, { recursive: true });
+  renameSync(join(f.dir, "bin", "cargo-lambda"), join(tool, "cargo-lambda"));
+  symlinkSync(join(tool, "cargo-lambda"), join(f.dir, "bin", "cargo-lambda"));
+  writeFileSync(join(tool, "python"), '#!/bin/sh\n[ "$1" = -c ] && [ "$2" = "import ziglang" ]\n');
+  chmodSync(join(tool, "python"), 0o755);
+  r = f.run([]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(f.deploys().length, 1);
 }));
 
 test("bash_x_does_not_trace_secrets", withFixture((f) => {

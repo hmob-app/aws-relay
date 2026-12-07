@@ -117,14 +117,21 @@ SST=(npx --no-install sst)
 
 # --- Prerequisites.
 missing=()
+zig_beside_cargo_lambda() {
+  local cl real
+  cl="$(command -v cargo-lambda)" || return 1
+  real="$(node -e 'process.stdout.write(require("fs").realpathSync(process.argv[1]))' "$cl")" || return 1
+  [ -x "${real%/*}/python" ] && "${real%/*}/python" -c 'import ziglang' >/dev/null 2>&1
+}
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
 [ "$NODE_MAJOR" -ge 24 ] || missing+=("Node.js 24 or later (found ${NODE_MAJOR})")
 command -v aws >/dev/null 2>&1 || missing+=("the AWS CLI (aws)")
 if [ "$DELETE" = false ]; then
   command -v cargo >/dev/null 2>&1 || missing+=("Rust (cargo) through rustup, see https://rustup.rs")
   command -v cargo-lambda >/dev/null 2>&1 || missing+=("cargo-lambda, see https://www.cargo-lambda.info")
-  # cargo-lambda links with zig: a zig binary, or the ziglang Python package it can use.
-  if ! command -v zig >/dev/null 2>&1 && ! python3 -c 'import ziglang' >/dev/null 2>&1; then
+  # cargo-lambda links with zig: a zig binary, or the ziglang Python package it can use,
+  # which `uv tool install` and `pipx install` put in cargo-lambda's own environment.
+  if ! command -v zig >/dev/null 2>&1 && ! python3 -c 'import ziglang' >/dev/null 2>&1 && ! zig_beside_cargo_lambda; then
     missing+=("zig (on PATH, or the ziglang Python package)")
   fi
 fi
