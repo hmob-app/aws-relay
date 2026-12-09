@@ -67,7 +67,7 @@ if (cmd === "secret list") {
   fs.writeFileSync(storeFile, JSON.stringify(store));
 } else if (args[0] === "deploy") {
   if (process.env.HMOB_RELAY_TOKEN) { console.error("the credential reached sst's environment"); process.exit(9); }
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("HMOB_") || k === "AWS_REGION"));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("HMOB_") || k === "AWS_REGION" || k === "PATH"));
   fs.appendFileSync(S + "/env.log", JSON.stringify(env) + "\\n");
   const failAt = Number(process.env.FAKE_DEPLOY_FAIL_AT || 0);
   const n = (read(S + "/deploy-count.json", 0)) + 1;
@@ -886,16 +886,19 @@ test("zig_from_cargo_lambdas_own_environment_is_accepted", withFixture((f) => {
   assert.match(r.out, /zig/);
   assert.equal(f.deploys().length, 0);
   // cargo-lambda installed as a uv or pipx tool: a link to its environment, whose
-  // python has the ziglang package.
+  // python3 has the ziglang package.
   const tool = join(f.dir, "tool", "bin");
   mkdirSync(tool, { recursive: true });
   renameSync(join(f.dir, "bin", "cargo-lambda"), join(tool, "cargo-lambda"));
   symlinkSync(join(tool, "cargo-lambda"), join(f.dir, "bin", "cargo-lambda"));
-  writeFileSync(join(tool, "python"), '#!/bin/sh\n[ "$1" = -c ] && [ "$2" = "import ziglang" ]\n');
-  chmodSync(join(tool, "python"), 0o755);
+  writeFileSync(join(tool, "python3"), '#!/bin/sh\n[ "$1" = -c ] && [ "$2" = "import ziglang" ]\n');
+  chmodSync(join(tool, "python3"), 0o755);
   r = f.run([]);
   assert.equal(r.code, 0, r.out);
   assert.equal(f.deploys().length, 1);
+  // The build runs with that environment first on PATH: cargo-lambda's `python3 -m
+  // ziglang` takes the python3 on PATH, which must be the one with the package.
+  assert.equal(f.envs()[0].PATH.split(":")[0], tool);
 }));
 
 test("bash_x_does_not_trace_secrets", withFixture((f) => {
