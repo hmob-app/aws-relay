@@ -110,6 +110,8 @@ a command line: hmob receives it through the environment of
 | `--warm N` | Relay provisioned concurrency, default 0 (off), at most `--concurrency`. Avoids cold starts; billed per hour. Turning it on or off moves the routes to another Lambda target, so `deploy.sh` waits 60 s for the new invoke permissions before the smoke test (API Gateway answered 500 for about 25 s without the wait). Verified on a development stage, on and off again. |
 | `--alert-email ADDR` | Subscribe ADDR to the alarm on repeated denied connects (below). Verified by tests; the first live use sends AWS's confirmation email, which must be confirmed. |
 | `--no-alert-email` | Remove that subscription. |
+| `--slack TEAM/CHANNEL` | Also post that alarm, and its return to OK, to a Slack channel, through Amazon Q Developer in chat applications (formerly AWS Chatbot; no charge). TEAM is the Slack workspace ID (listed in that console once the workspace is authorized), CHANNEL the channel ID (the last part of the channel's link). Once per AWS account and Slack workspace, in a browser: open the [console](https://us-east-2.console.aws.amazon.com/chatbot/home) (region us-east-2), choose **Configure new client**, **Slack**, and allow the workspace; then invite `@Amazon Q` to the channel. `deploy.sh` refuses a workspace the account has not authorized. The stack creates the channel configuration in us-east-2; its role and its channel guardrail allow only reading CloudWatch (for the alarm's graph), so nobody in the channel can run anything else through the bot. |
+| `--no-slack` | Stop posting there. |
 | `--budget-email ADDR` | Create a monthly AWS Budgets cost alert of $20 to ADDR: at 80 % of actual and 100 % of forecast cost. The budget covers the **whole account**, not only this relay, and is separate from the denied-connects alarm. |
 | `--no-budget-email` | Remove that budget. |
 | `--rotate` | Issue a new credential and close every connection made with the old one. Every host needs the new credential, and every phone must be paired again with `hmob add`. |
@@ -123,11 +125,11 @@ Run `scripts/deploy.sh` again after pulling a new version: it updates the code a
 keeps the credential.
 
 **Settings are kept per stage.** The domain, web ACL, throttle, concurrency, warm
-instances and alert and budget addresses a stage was deployed with are stored in its
+instances, alert email, Slack channel and budget address a stage was deployed with are stored in its
 SST secret `Settings` (none of them is a secret), and `deploy.sh` prints them before
 it changes anything. A plain re-deploy reuses them; an option changes that one
-setting and is kept from then on; `--no-domain`, `--no-waf`, `--no-alert-email` and
-`--no-budget-email` remove one. The defaults are in `defaults.json`; a stage keeps
+setting and is kept from then on; `--no-domain`, `--no-waf`, `--no-alert-email`,
+`--no-slack` and `--no-budget-email` remove one. The defaults are in `defaults.json`; a stage keeps
 the values it was deployed with when the defaults change later. A host whose hmob
 still uses the relay's former address (after `--domain` or `--no-domain`) is pointed
 at the new one and keeps its credential.
@@ -222,8 +224,8 @@ What it keeps:
 **Denied-connects alarm.** A CloudWatch metric `hmob-relay/DeniedConnects`
 (dimension `Stage`) counts connects answered 401 or 403 in the access log, and an
 alarm fires at 20 or more in 5 minutes. It publishes to an SNS topic that only this
-alarm may publish to. **Without `--alert-email`, the alarm changes state but notifies
-nobody.**
+alarm may publish to. **Without `--alert-email` or `--slack`, the alarm changes state but
+notifies nobody.**
 
 The relay credential only keeps strangers from using your relay. Someone who has it
 can connect but cannot read or forge a single frame. The pairing QR is what grants
@@ -407,7 +409,7 @@ both binaries, the script tests); it never deploys to AWS.
 
 | File | Role |
 |---|---|
-| `sst.config.ts` | The stack: CloudFront, API Gateway WebSocket, both functions, table, alarm, optional domain, WAF and budget |
+| `sst.config.ts` | The stack: CloudFront, API Gateway WebSocket, both functions, table, alarm, optional domain, WAF, alert email, Slack channel and budget |
 | `relay/src/protocol.rs` | Message types, error codes and limits shared with the clients |
 | `relay/src/relay.rs` | The relay state machine: joins, presence, forwarding, takeover |
 | `relay/src/auth.rs` | Credential and origin checks of the authorizer |

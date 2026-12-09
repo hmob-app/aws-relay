@@ -51,6 +51,8 @@ test("flags_parse_and_validate", () => {
     budgetEmail: "billing@example.com",
     warm: 0,
   });
+  assert.deepEqual(parseFlags(["--slack", "T0123ABCD/C0456EFGH"]), { slack: "T0123ABCD/C0456EFGH" });
+  assert.deepEqual(parseFlags(["--no-slack"]), { slack: null });
   for (const bad of [
     ["--domain", "Relay.example.com"],
     ["--domain", "example.com"],
@@ -61,6 +63,12 @@ test("flags_parse_and_validate", () => {
     ["--concurrency", "-1"],
     ["--waf-arn", "arn:aws:wafv2:ap-northeast-1:111122223333:regional/webacl/a/0123abcd-0123-4567-89ab-0123456789ab"],
     ["--alert-email", "ops@example"],
+    ["--slack", "C0456EFGH"],
+    ["--slack", "T0123ABCD/"],
+    ["--slack", "t0123abcd/C0456EFGH"],
+    ["--slack", "T0123ABCD/C0456EFGH/x"],
+    ["--slack", "https://example.slack.com/archives/C0456EFGH"],
+    ["--slack", "T0123ABCD/C0456EFGH", "--no-slack"],
     ["--domain", "relay.example.com", "--no-domain"],
     ["--no-budget-email", "--budget-email", "billing@example.com"],
     ["--rate"],
@@ -105,7 +113,7 @@ test("stored_settings_are_validated", () => {
 });
 
 test("settings_lines_and_description_carry_every_setting", () => {
-  const s = effectiveSettings(DEFAULTS, {}, { domain: "relay.example.com", alertEmail: "ops@example.com" });
+  const s = effectiveSettings(DEFAULTS, {}, { domain: "relay.example.com", alertEmail: "ops@example.com", slack: "T0123ABCD/C0456EFGH" });
   const lines = settingsLines(s).split("\n");
   assert.deepEqual(lines.map((l) => l.split("=")[0]), KEYS);
   assert.ok(lines.includes("domain=relay.example.com"));
@@ -116,6 +124,8 @@ test("settings_lines_and_description_carry_every_setting", () => {
   assert.match(text, /WAF web ACL +\(none\)/);
   assert.match(text, new RegExp(`rate / burst +${DEFAULTS.rate} / ${DEFAULTS.burst}`));
   assert.match(text, /alert email +ops@example\.com/);
+  assert.match(text, /alert Slack +T0123ABCD\/C0456EFGH/);
+  assert.match(describe(effectiveSettings(DEFAULTS, {}, {})), /alert Slack +\(none\)/);
   assert.match(describe(effectiveSettings(DEFAULTS, {}, {})), /domain +\(none: the CloudFront address\)/);
 });
 
@@ -158,6 +168,11 @@ test("aws_answers_read", () => {
   assert.equal(aws.publicZone(zones, "example.com"), true);
   assert.equal(aws.publicZone(zones, "private.example"), false);
   assert.equal(aws.publicZone(zones, "'); process.exit(3); ('"), false);
+  const workspaces = { SlackWorkspaces: [{ SlackTeamId: "T0123ABCD", State: "ENABLED" }, { SlackTeamId: "T0999OLD", State: "DISABLED" }] };
+  assert.equal(aws.slackWorkspace(workspaces, "T0123ABCD"), true);
+  assert.equal(aws.slackWorkspace(workspaces, "T0999OLD"), false);
+  assert.equal(aws.slackWorkspace(workspaces, "T0456OTHER"), false);
+  assert.equal(aws.slackWorkspace({}, "T0123ABCD"), false);
   const fns = { Functions: [
     { FunctionName: "relay-dev", LoggingConfig: { LogGroup: "/aws/lambda/app-dev-relay" } },
     { FunctionName: "auth-dev", LoggingConfig: { LogGroup: "/aws/lambda/app-dev-authorizer" } },
